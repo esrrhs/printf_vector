@@ -24,7 +24,7 @@ Modified from [eyalroz/printf](https://github.com/eyalroz/printf) to support vec
 * C++11 or later
 * CMake 3.12+ (for the example / CI build)
 
-## Build example
+## Build example and tests
 
 ```bash
 ./build.sh
@@ -33,6 +33,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
+
+Unit tests are in `test.cpp` (C++11, no extra dependencies) and are built by default. `ctest` runs them together with the example. You can also run `./build/printf_vector_tests` directly, or pass `-DPRINTF_VECTOR_BUILD_TESTS=OFF` / `-DPRINTF_VECTOR_BUILD_EXAMPLE=OFF`.
 
 ## Usage
 

@@ -24,7 +24,7 @@
 * C++11 及以上
 * CMake 3.12+（用于示例与 CI 构建）
 
-## 构建示例
+## 构建示例与测试
 
 ```bash
 ./build.sh
@@ -33,6 +33,8 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
+
+单元测试在 `test.cpp`（C++11，无额外依赖），默认会参与构建。`ctest` 会同时跑示例程序和单元测试；也可以直接运行 `./build/printf_vector_tests`，或用 `-DPRINTF_VECTOR_BUILD_TESTS=OFF` / `-DPRINTF_VECTOR_BUILD_EXAMPLE=OFF` 关闭。
 
 ## 使用方法
 

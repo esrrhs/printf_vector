@@ -1,0 +1,551 @@
+// Unit tests for printf_vector. No third-party test framework.
+//
+// Build and run from the repository root (C++11, no extra dependencies):
+//   cmake -S . -B build && cmake --build build --parallel
+//   ctest --test-dir build --output-on-failure
+//   # or: ./build/printf_vector_tests
+// Disable with -DPRINTF_VECTOR_BUILD_TESTS=OFF.
+
+#include <climits>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "printf_vector.h"
+
+namespace {
+
+int g_passed = 0;
+int g_failed = 0;
+
+std::string escape(const std::string &s) {
+    std::string out;
+    out.reserve(s.size() * 2);
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        switch (c) {
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '"':
+                out += "\\\"";
+                break;
+            case '\0':
+                out += "\\0";
+                break;
+            default:
+                if (c < 0x20 || c >= 0x7f) {
+                    char buf[8];
+                    std::snprintf(buf, sizeof(buf), "\\x%02x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+void check_eq_str(const std::string &got, const std::string &want, const char *expr,
+                  const char *file, int line) {
+    if (got == want) {
+        ++g_passed;
+        return;
+    }
+    ++g_failed;
+    std::fprintf(stderr,
+                 "FAIL %s:%d: %s\n  got  \"%s\" (len=%zu)\n  want \"%s\" (len=%zu)\n",
+                 file, line, expr, escape(got).c_str(), got.size(), escape(want).c_str(),
+                 want.size());
+}
+
+void check_eq_int(long long got, long long want, const char *expr, const char *file, int line) {
+    if (got == want) {
+        ++g_passed;
+        return;
+    }
+    ++g_failed;
+    std::fprintf(stderr, "FAIL %s:%d: %s\n  got  %lld\n  want %lld\n", file, line, expr, got,
+                 want);
+}
+
+void check_true(bool cond, const char *expr, const char *file, int line) {
+    if (cond) {
+        ++g_passed;
+        return;
+    }
+    ++g_failed;
+    std::fprintf(stderr, "FAIL %s:%d: %s\n", file, line, expr);
+}
+
+#define CHECK(cond) check_true(static_cast<bool>(cond), #cond, __FILE__, __LINE__)
+#define CHECK_STR_EQ(got, want) \
+    check_eq_str((got), std::string(want), #got " == " #want, __FILE__, __LINE__)
+#define CHECK_INT_EQ(got, want) check_eq_int((got), (want), #got " == " #want, __FILE__, __LINE__)
+
+std::string libc_printf(const char *fmt, int v) {
+    const int sz = std::snprintf(nullptr, 0, fmt, v);
+    if (sz < 0) {
+        return std::string();
+    }
+    std::string out(static_cast<std::size_t>(sz), '\0');
+    std::snprintf(&out[0], out.size() + 1, fmt, v);
+    return out;
+}
+
+std::string libc_printf(const char *fmt, long long v) {
+    const int sz = std::snprintf(nullptr, 0, fmt, v);
+    if (sz < 0) {
+        return std::string();
+    }
+    std::string out(static_cast<std::size_t>(sz), '\0');
+    std::snprintf(&out[0], out.size() + 1, fmt, v);
+    return out;
+}
+
+std::string libc_printf(const char *fmt, unsigned long long v) {
+    const int sz = std::snprintf(nullptr, 0, fmt, v);
+    if (sz < 0) {
+        return std::string();
+    }
+    std::string out(static_cast<std::size_t>(sz), '\0');
+    std::snprintf(&out[0], out.size() + 1, fmt, v);
+    return out;
+}
+
+std::string libc_printf(const char *fmt, double v) {
+    const int sz = std::snprintf(nullptr, 0, fmt, v);
+    if (sz < 0) {
+        return std::string();
+    }
+    std::string out(static_cast<std::size_t>(sz), '\0');
+    std::snprintf(&out[0], out.size() + 1, fmt, v);
+    return out;
+}
+
+std::string libc_printf(const char *fmt, const char *v) {
+    const int sz = std::snprintf(nullptr, 0, fmt, v);
+    if (sz < 0) {
+        return std::string();
+    }
+    std::string out(static_cast<std::size_t>(sz), '\0');
+    std::snprintf(&out[0], out.size() + 1, fmt, v);
+    return out;
+}
+
+std::string libc_printf(const char *fmt, const void *v) {
+    const int sz = std::snprintf(nullptr, 0, fmt, v);
+    if (sz < 0) {
+        return std::string();
+    }
+    std::string out(static_cast<std::size_t>(sz), '\0');
+    std::snprintf(&out[0], out.size() + 1, fmt, v);
+    return out;
+}
+
+std::string format_int(const char *fmt, int v) {
+    printf_vector::vector_input in;
+    in.add(v);
+    return printf_vector::format(fmt, &in);
+}
+
+std::string format_ll(const char *fmt, long long v) {
+    printf_vector::vector_input in;
+    in.add(v);
+    return printf_vector::format(fmt, &in);
+}
+
+std::string format_dbl(const char *fmt, double v) {
+    printf_vector::vector_input in;
+    in.add(v);
+    return printf_vector::format(fmt, &in);
+}
+
+std::string format_str(const char *fmt, const char *s) {
+    printf_vector::vector_input in;
+    in.add(s, std::strlen(s));
+    return printf_vector::format(fmt, &in);
+}
+
+std::string format_str(const char *fmt, const char *s, std::size_t len) {
+    printf_vector::vector_input in;
+    in.add(s, len);
+    return printf_vector::format(fmt, &in);
+}
+
+std::string format_ptr(const char *fmt, void *p) {
+    printf_vector::vector_input in;
+    in.add(p);
+    return printf_vector::format(fmt, &in);
+}
+
+class null_string_input : public printf_vector::input_interface {
+public:
+    virtual void reset_index() {}
+
+    virtual long long get_int(int &err) {
+        err = -1;
+        return 0;
+    }
+
+    virtual double get_double(int &err) {
+        err = -1;
+        return 0;
+    }
+
+    virtual const char *get_string(int &err) {
+        (void) err;
+        return 0;
+    }
+
+    virtual void *get_pointer(int &err) {
+        err = -1;
+        return 0;
+    }
+};
+
+// --- Empty input / empty format / literals ---------------------------------
+
+void test_empty_format_and_literals() {
+    printf_vector::vector_input empty;
+
+    CHECK_STR_EQ(printf_vector::format("", &empty), "");
+    CHECK_STR_EQ(printf_vector::format("hello", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello world", &empty), "hello world");
+    CHECK_STR_EQ(printf_vector::format("line1\nline2\t!", &empty), "line1\nline2\t!");
+    CHECK_STR_EQ(printf_vector::format("100%% sure", &empty), "100% sure");
+    CHECK_STR_EQ(printf_vector::format("%%", &empty), "%");
+    CHECK_STR_EQ(printf_vector::format("%%%%", &empty), "%%");
+    CHECK_STR_EQ(printf_vector::format("%%d", &empty), "%d");
+}
+
+// --- Single argument, typical types ----------------------------------------
+
+void test_single_int_formats() {
+    CHECK_STR_EQ(format_int("%d", 0), "0");
+    CHECK_STR_EQ(format_int("%d", 42), "42");
+    CHECK_STR_EQ(format_int("%d", -42), "-42");
+    CHECK_STR_EQ(format_int("%i", 42), "42");
+    CHECK_STR_EQ(format_int("%u", 42), "42");
+    CHECK_STR_EQ(format_int("%x", 255), "ff");
+    CHECK_STR_EQ(format_int("%X", 255), "FF");
+    CHECK_STR_EQ(format_int("%o", 8), "10");
+    CHECK_STR_EQ(format_int("%d", INT_MAX), libc_printf("%d", INT_MAX));
+    CHECK_STR_EQ(format_int("%d", INT_MIN), libc_printf("%d", INT_MIN));
+}
+
+void test_single_long_long_formats() {
+    const long long big = 1234567890123LL;
+    CHECK_STR_EQ(format_ll("%lld", 0LL), "0");
+    CHECK_STR_EQ(format_ll("%lld", big), "1234567890123");
+    CHECK_STR_EQ(format_ll("%lld", -big), "-1234567890123");
+    CHECK_STR_EQ(format_ll("%llu", 42LL), "42");
+    CHECK_STR_EQ(format_ll("%llx", 0xffLL), "ff");
+    CHECK_STR_EQ(format_ll("%lld", LLONG_MAX), libc_printf("%lld", LLONG_MAX));
+    CHECK_STR_EQ(format_ll("%lld", LLONG_MIN), libc_printf("%lld", LLONG_MIN));
+}
+
+void test_single_double_formats() {
+    const double v = 2.5;
+    CHECK_STR_EQ(format_dbl("%f", v), libc_printf("%f", v));
+    CHECK_STR_EQ(format_dbl("%F", v), libc_printf("%F", v));
+    CHECK_STR_EQ(format_dbl("%e", v), libc_printf("%e", v));
+    CHECK_STR_EQ(format_dbl("%E", v), libc_printf("%E", v));
+    CHECK_STR_EQ(format_dbl("%g", v), libc_printf("%g", v));
+    CHECK_STR_EQ(format_dbl("%G", v), libc_printf("%G", v));
+    CHECK_STR_EQ(format_dbl("%f", 0.0), libc_printf("%f", 0.0));
+    CHECK_STR_EQ(format_dbl("%f", -1.5), libc_printf("%f", -1.5));
+}
+
+void test_single_char_string_pointer() {
+    CHECK_STR_EQ(format_int("%c", 65), "A");
+    CHECK_STR_EQ(format_int("%c", 'z'), "z");
+
+    CHECK_STR_EQ(format_str("%s", "hello"), "hello");
+    CHECK_STR_EQ(format_str("%s", ""), "");
+
+    int sentinel = 0;
+    void *p = &sentinel;
+    CHECK_STR_EQ(format_ptr("%p", p), libc_printf("%p", static_cast<const void *>(p)));
+    CHECK_STR_EQ(format_ptr("%p", static_cast<void *>(0)), "(nil)");
+}
+
+// --- Width, precision, and * arguments -------------------------------------
+
+void test_width_and_precision() {
+    CHECK_STR_EQ(format_int("%5d", 42), "   42");
+    CHECK_STR_EQ(format_int("%05d", 42), "00042");
+    CHECK_STR_EQ(format_int("%.5d", 42), "00042");
+    CHECK_STR_EQ(format_int("%8.5d", 42), "   00042");
+
+    CHECK_STR_EQ(format_dbl("%.2f", 1.12345), libc_printf("%.2f", 1.12345));
+    CHECK_STR_EQ(format_dbl("%.0f", 1.8), libc_printf("%.0f", 1.8));
+    CHECK_STR_EQ(format_dbl("%8.2f", 1.5), libc_printf("%8.2f", 1.5));
+
+    CHECK_STR_EQ(format_str("%.3s", "abcdef"), "abc");
+    CHECK_STR_EQ(format_str("%5s", "ab"), "   ab");
+    CHECK_STR_EQ(format_str("%-5s", "ab"), "ab   ");
+    CHECK_STR_EQ(format_str("%.0s", "abc"), "");
+}
+
+void test_star_width_and_precision() {
+    {
+        printf_vector::vector_input in;
+        in.add(5);
+        in.add(6);
+        CHECK_STR_EQ(printf_vector::format("%*d", &in), "    6");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(2);
+        in.add("55555", std::strlen("55555"));
+        CHECK_STR_EQ(printf_vector::format("%.*s", &in), "55");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(8);
+        in.add(2);
+        in.add(1.5);
+        CHECK_STR_EQ(printf_vector::format("%*.*f", &in), libc_printf("%8.2f", 1.5));
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(5);
+        in.add(2);
+        in.add("xyz", 3);
+        CHECK_STR_EQ(printf_vector::format("%*.*s", &in), "   xy");
+    }
+}
+
+// --- Flags (parsed as part of a printf specifier, then forwarded to snprintf)
+
+void test_flags() {
+    CHECK_STR_EQ(format_int("%-5d", 42), "42   ");
+    CHECK_STR_EQ(format_int("%+d", 42), "+42");
+    CHECK_STR_EQ(format_int("%+d", -42), "-42");
+    CHECK_STR_EQ(format_int("% d", 42), " 42");
+    CHECK_STR_EQ(format_int("% d", -42), "-42");
+    CHECK_STR_EQ(format_int("%#x", 0x1a), "0x1a");
+    CHECK_STR_EQ(format_int("%#X", 0x1a), "0X1A");
+    CHECK_STR_EQ(format_int("%#o", 8), "010");
+}
+
+// --- Special strings -------------------------------------------------------
+
+void test_special_strings() {
+    CHECK_STR_EQ(format_str("%s", ""), "");
+    CHECK_STR_EQ(format_str("msg=%s", "100% ready"), "msg=100% ready");
+    CHECK_STR_EQ(format_str("%s", "say \"hi\""), "say \"hi\"");
+    CHECK_STR_EQ(format_str("%s", "a\\b"), "a\\b");
+    CHECK_STR_EQ(format_str("%s", "line1\nline2"), "line1\nline2");
+    CHECK_STR_EQ(format_str("%s", "col1\tcol2"), "col1\tcol2");
+    CHECK_STR_EQ(format_str("%s", "你好"), "你好");
+
+    // add() uses the explicit length, not strlen, so a prefix can be stored.
+    CHECK_STR_EQ(format_str("%s", "hello", 3), "hel");
+
+    // %s stops at an embedded NUL, matching libc printf.
+    const char embedded[] = {'a', '\0', 'b'};
+    CHECK_STR_EQ(format_str("%s", embedded, 3), "a");
+
+    const std::string long_str(4096, 'x');
+    CHECK_STR_EQ(format_str("%s", long_str.c_str(), long_str.size()), long_str);
+}
+
+// --- Mixed arguments, reuse, extra args ------------------------------------
+
+void test_mixed_and_reset() {
+    printf_vector::vector_input in;
+    in.add(1);
+    in.add(2.2);
+    in.add("333", std::strlen("333"));
+
+    const std::string first = printf_vector::format("int=%d float=%f string=%s", &in);
+    CHECK_STR_EQ(first, std::string("int=1 float=") + libc_printf("%f", 2.2) + " string=333");
+
+    // Without reset_index the pack is exhausted, so a second format cannot
+    // reasonably invent values for %d. Only the literal prefix should remain.
+    CHECK_STR_EQ(printf_vector::format("again=%d", &in), "again=");
+
+    in.reset_index();
+    CHECK_STR_EQ(printf_vector::format("int=%d", &in), "int=1");
+
+    in.reset_index();
+    const std::string again = printf_vector::format("int=%d float=%f string=%s", &in);
+    CHECK_STR_EQ(again, first);
+}
+
+void test_extra_args_ignored() {
+    printf_vector::vector_input in;
+    in.add(1);
+    in.add(2);
+    in.add(3);
+    CHECK_STR_EQ(printf_vector::format("%d", &in), "1");
+    CHECK_STR_EQ(printf_vector::format("only-literal", &in), "only-literal");
+}
+
+void test_readme_example() {
+    printf_vector::vector_input in;
+    in.add(1);
+    in.add(2.2f);
+    in.add("333", std::strlen("333"));
+    in.add((void *) 0x4);
+    in.add(2);
+    in.add("55555", std::strlen("55555"));
+    in.add(5);
+    in.add(6);
+    in.add(1.12345);
+
+    const char *fmt =
+            "Hello, World! int=%d float=%f string=%s pointer=%p short-string=%.*s width-int=%*d short-float=%.2f\n";
+
+    char want[256];
+    std::snprintf(want, sizeof(want), fmt, 1, static_cast<double>(2.2f), "333", (void *) 0x4, 2,
+                  "55555", 5, 6, 1.12345);
+    CHECK_STR_EQ(printf_vector::format(fmt, &in), want);
+}
+
+void test_percent_and_trailing() {
+    printf_vector::vector_input in;
+    in.add(7);
+    CHECK_STR_EQ(printf_vector::format("%% %d %%", &in), "% 7 %");
+
+    printf_vector::vector_input empty;
+    // A dangling '%' has no specifier; only the preceding literal should be kept.
+    CHECK_STR_EQ(printf_vector::format("hello%", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("%", &empty), "");
+}
+
+// --- Insufficient arguments ------------------------------------------------
+// Public APIs currently swallow format_string_loop's error code. The
+// reasonable output is still: keep the literal prefix, do not fabricate a
+// value (such as 0), and stop at the failed specifier.
+
+void test_insufficient_args() {
+    printf_vector::vector_input empty;
+    CHECK_STR_EQ(printf_vector::format("%d", &empty), "");
+    CHECK_STR_EQ(printf_vector::format("val=%d end", &empty), "val=");
+    CHECK_STR_EQ(printf_vector::format("%s", &empty), "");
+    CHECK_STR_EQ(printf_vector::format("%f", &empty), "");
+}
+
+// --- Custom input: NULL string ---------------------------------------------
+
+void test_null_string_input() {
+    null_string_input in;
+    CHECK_STR_EQ(printf_vector::format("%s", &in), "(null)");
+}
+
+// --- snprintfv: fit, truncation, NUL, return value -------------------------
+// Reasonable expectation matches libc snprintf: if n > 0, write at most n-1
+// characters, always NUL-terminate, do not write past the buffer, and return
+// the length that would have been written (excluding the NUL). n == 0 writes
+// nothing and still returns that length.
+
+void test_snprintfv_fits() {
+    printf_vector::vector_input in;
+    in.add(42);
+
+    char buf[16];
+    std::memset(buf, 'Z', sizeof(buf));
+    const int rc = printf_vector::snprintfv(buf, sizeof(buf), "x=%d", &in);
+    CHECK_INT_EQ(rc, 4);
+    CHECK_STR_EQ(std::string(buf), "x=42");
+    CHECK(buf[4] == '\0');
+    CHECK(buf[5] == 'Z');
+}
+
+void test_snprintfv_matches_format_when_buffer_is_large() {
+    printf_vector::vector_input in;
+    in.add(42);
+    in.add("ok", 2);
+    const char *fmt = "n=%d s=%s";
+    const std::string want = printf_vector::format(fmt, &in);
+
+    in.reset_index();
+    char buf[64];
+    const int rc = printf_vector::snprintfv(buf, sizeof(buf), fmt, &in);
+    CHECK_INT_EQ(rc, static_cast<long long>(want.size()));
+    CHECK_STR_EQ(std::string(buf), want);
+}
+
+void test_snprintfv_truncation_and_nul() {
+    printf_vector::vector_input empty;
+    const char *fmt = "hello"; // 5 chars; libc needs 6 bytes with NUL
+
+    {
+        char storage[8];
+        std::memset(storage, 'Z', sizeof(storage));
+        const int rc = printf_vector::snprintfv(storage, 3, fmt, &empty);
+        CHECK_INT_EQ(rc, 5);
+        CHECK(storage[0] == 'h');
+        CHECK(storage[1] == 'e');
+        CHECK(storage[2] == '\0');
+        CHECK(storage[3] == 'Z');
+    }
+    {
+        char storage[8];
+        std::memset(storage, 'Z', sizeof(storage));
+        const int rc = printf_vector::snprintfv(storage, 1, fmt, &empty);
+        CHECK_INT_EQ(rc, 5);
+        CHECK(storage[0] == '\0');
+        CHECK(storage[1] == 'Z');
+    }
+    {
+        char storage[8];
+        std::memset(storage, 'Z', sizeof(storage));
+        const int rc = printf_vector::snprintfv(storage, 6, fmt, &empty);
+        CHECK_INT_EQ(rc, 5);
+        CHECK_STR_EQ(std::string(storage), "hello");
+        CHECK(storage[5] == '\0');
+        CHECK(storage[6] == 'Z');
+    }
+}
+
+void test_snprintfv_n0() {
+    printf_vector::vector_input empty;
+    char dummy = 'Z';
+    const int rc_dummy = printf_vector::snprintfv(&dummy, 0, "hello", &empty);
+    CHECK_INT_EQ(rc_dummy, 5);
+    CHECK(dummy == 'Z');
+
+    const int rc_null = printf_vector::snprintfv(static_cast<char *>(0), 0, "hello", &empty);
+    CHECK_INT_EQ(rc_null, 5);
+}
+
+} // namespace
+
+int main() {
+    test_empty_format_and_literals();
+    test_single_int_formats();
+    test_single_long_long_formats();
+    test_single_double_formats();
+    test_single_char_string_pointer();
+    test_width_and_precision();
+    test_star_width_and_precision();
+    test_flags();
+    test_special_strings();
+    test_mixed_and_reset();
+    test_extra_args_ignored();
+    test_readme_example();
+    test_percent_and_trailing();
+    test_insufficient_args();
+    test_null_string_input();
+    test_snprintfv_fits();
+    test_snprintfv_matches_format_when_buffer_is_large();
+    test_snprintfv_truncation_and_nul();
+    test_snprintfv_n0();
+
+    std::fprintf(g_failed ? stderr : stdout, "%d passed, %d failed\n", g_passed, g_failed);
+    return g_failed == 0 ? 0 : 1;
+}

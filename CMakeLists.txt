@@ -12,10 +12,24 @@ target_include_directories(printf_vector INTERFACE
 )
 
 option(PRINTF_VECTOR_BUILD_EXAMPLE "Build example program" ON)
+option(PRINTF_VECTOR_BUILD_TESTS "Build unit tests" ON)
+
 if(PRINTF_VECTOR_BUILD_EXAMPLE)
     add_executable(printf_vector_example main.cpp)
     target_link_libraries(printf_vector_example PRIVATE printf_vector)
+endif()
 
+if(PRINTF_VECTOR_BUILD_TESTS)
+    add_executable(printf_vector_tests test.cpp)
+    target_link_libraries(printf_vector_tests PRIVATE printf_vector)
+endif()
+
+if(PRINTF_VECTOR_BUILD_EXAMPLE OR PRINTF_VECTOR_BUILD_TESTS)
     enable_testing()
-    add_test(NAME printf_vector_example COMMAND printf_vector_example)
+    if(PRINTF_VECTOR_BUILD_EXAMPLE)
+        add_test(NAME printf_vector_example COMMAND printf_vector_example)
+    endif()
+    if(PRINTF_VECTOR_BUILD_TESTS)
+        add_test(NAME printf_vector_tests COMMAND printf_vector_tests)
+    endif()
 endif()
