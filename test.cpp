@@ -338,6 +338,8 @@ void test_flags() {
     CHECK_STR_EQ(format_int("%#x", 0x1a), "0x1a");
     CHECK_STR_EQ(format_int("%#X", 0x1a), "0X1A");
     CHECK_STR_EQ(format_int("%#o", 8), "010");
+    CHECK_STR_EQ(format_int("%-+5d", 42), "+42  ");
+    CHECK_STR_EQ(format_int("%#08x", 0x1a), "0x00001a");
 }
 
 // --- Special strings -------------------------------------------------------
@@ -427,9 +429,9 @@ void test_percent_and_trailing() {
 }
 
 // --- Insufficient arguments ------------------------------------------------
-// Public APIs currently swallow format_string_loop's error code. The
-// reasonable output is still: keep the literal prefix, do not fabricate a
-// value (such as 0), and stop at the failed specifier.
+// Library contract (not libc's undefined missing-argument behavior): keep the
+// literal prefix, do not fabricate a value (such as 0), and stop at the failed
+// specifier. format() returns that prefix; snprintfv/printfv return -1.
 
 void test_insufficient_args() {
     printf_vector::vector_input empty;
@@ -437,6 +439,8 @@ void test_insufficient_args() {
     CHECK_STR_EQ(printf_vector::format("val=%d end", &empty), "val=");
     CHECK_STR_EQ(printf_vector::format("%s", &empty), "");
     CHECK_STR_EQ(printf_vector::format("%f", &empty), "");
+    CHECK_STR_EQ(printf_vector::format("w=%*d", &empty), "w=");
+    CHECK_STR_EQ(printf_vector::format("%c", &empty), "");
 }
 
 // --- Custom input: NULL string ---------------------------------------------
@@ -523,6 +527,16 @@ void test_snprintfv_n0() {
     CHECK_INT_EQ(rc_null, 5);
 }
 
+void test_snprintfv_insufficient_args() {
+    printf_vector::vector_input empty;
+    char buf[16];
+    std::memset(buf, 'Z', sizeof(buf));
+    const int rc = printf_vector::snprintfv(buf, sizeof(buf), "val=%d end", &empty);
+    CHECK_INT_EQ(rc, -1);
+    CHECK_STR_EQ(std::string(buf), "val=");
+    CHECK(buf[4] == '\0');
+}
+
 } // namespace
 
 int main() {
@@ -545,6 +559,7 @@ int main() {
     test_snprintfv_matches_format_when_buffer_is_large();
     test_snprintfv_truncation_and_nul();
     test_snprintfv_n0();
+    test_snprintfv_insufficient_args();
 
     std::fprintf(g_failed ? stderr : stdout, "%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

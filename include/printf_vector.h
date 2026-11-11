@@ -1,5 +1,7 @@
 #pragma once
 
+#include <climits>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -134,30 +136,128 @@ namespace printf_vector {
 // internal flag definitions
     static const int FLAGS_SIGNED = (1U << 14U);
 
+    enum length_mod {
+        LEN_DEFAULT = 0,
+        LEN_HH,
+        LEN_H,
+        LEN_L,
+        LEN_LL,
+        LEN_J,
+        LEN_Z,
+        LEN_T,
+        LEN_I8,
+        LEN_I16,
+        LEN_I32,
+        LEN_I64
+    };
+
+    static inline int clamp_to_int(long long v) {
+        if (v > static_cast<long long>(INT_MAX)) {
+            return INT_MAX;
+        }
+        if (v < static_cast<long long>(INT_MIN)) {
+            return INT_MIN;
+        }
+        return static_cast<int>(v);
+    }
+
+    static inline long clamp_to_long(long long v) {
+        if (v > static_cast<long long>(LONG_MAX)) {
+            return LONG_MAX;
+        }
+        if (v < static_cast<long long>(LONG_MIN)) {
+            return LONG_MIN;
+        }
+        return static_cast<long>(v);
+    }
+
     template<typename T>
     static inline void
     format_string(output_interface *output, const char *fmt, bool has_width_input, bool has_precision_input,
                   long long width_input, long long precision_input, T t) {
+        // '*' width/precision in snprintf expect int, not long long.
+        const int width = clamp_to_int(width_input);
+        const int precision = clamp_to_int(precision_input);
+
+        int sz = 0;
         if (has_width_input && has_precision_input) {
-            int sz = std::snprintf(nullptr, 0, fmt, width_input, precision_input, t);
-            std::vector<char> buf(sz + 1);
-            std::snprintf(&buf[0], buf.size(), fmt, width_input, precision_input, t);
-            output->write_string(&buf[0], sz);
+            sz = std::snprintf(nullptr, 0, fmt, width, precision, t);
         } else if (has_precision_input) {
-            int sz = std::snprintf(nullptr, 0, fmt, precision_input, t);
-            std::vector<char> buf(sz + 1);
-            std::snprintf(&buf[0], buf.size(), fmt, precision_input, t);
-            output->write_string(&buf[0], sz);
+            sz = std::snprintf(nullptr, 0, fmt, precision, t);
         } else if (has_width_input) {
-            int sz = std::snprintf(nullptr, 0, fmt, width_input, t);
-            std::vector<char> buf(sz + 1);
-            std::snprintf(&buf[0], buf.size(), fmt, width_input, t);
-            output->write_string(&buf[0], sz);
+            sz = std::snprintf(nullptr, 0, fmt, width, t);
         } else {
-            int sz = std::snprintf(nullptr, 0, fmt, t);
-            std::vector<char> buf(sz + 1);
+            sz = std::snprintf(nullptr, 0, fmt, t);
+        }
+        if (sz < 0) {
+            return;
+        }
+
+        std::vector<char> buf(static_cast<size_t>(sz) + 1U);
+        if (has_width_input && has_precision_input) {
+            std::snprintf(&buf[0], buf.size(), fmt, width, precision, t);
+        } else if (has_precision_input) {
+            std::snprintf(&buf[0], buf.size(), fmt, precision, t);
+        } else if (has_width_input) {
+            std::snprintf(&buf[0], buf.size(), fmt, width, t);
+        } else {
             std::snprintf(&buf[0], buf.size(), fmt, t);
-            output->write_string(&buf[0], sz);
+        }
+        output->write_string(&buf[0], static_cast<size_t>(sz));
+    }
+
+    static inline void
+    format_signed_arg(output_interface *output, const char *fmt, bool has_width_input, bool has_precision_input,
+                      long long width_input, long long precision_input, long long value, length_mod len) {
+        switch (len) {
+            case LEN_L:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input,
+                              clamp_to_long(value));
+                break;
+            case LEN_LL:
+            case LEN_J:
+            case LEN_I64:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input, value);
+                break;
+            case LEN_Z:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input,
+                              static_cast<size_t>(value));
+                break;
+            case LEN_T:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input,
+                              static_cast<std::ptrdiff_t>(value));
+                break;
+            default:
+                // %d / %hd / %hhd / %I32d and friends: variadic default promotion is int.
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input,
+                              clamp_to_int(value));
+                break;
+        }
+    }
+
+    static inline void
+    format_unsigned_arg(output_interface *output, const char *fmt, bool has_width_input, bool has_precision_input,
+                        long long width_input, long long precision_input, long long value, length_mod len) {
+        const unsigned long long u = static_cast<unsigned long long>(value);
+        switch (len) {
+            case LEN_L:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input,
+                              static_cast<unsigned long>(u));
+                break;
+            case LEN_LL:
+            case LEN_J:
+            case LEN_I64:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input, u);
+                break;
+            case LEN_Z:
+            case LEN_T:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input,
+                              static_cast<size_t>(u));
+                break;
+            default:
+                format_string(output, fmt, has_width_input, has_precision_input, width_input, precision_input,
+                              static_cast<unsigned int>(u));
+                break;
         }
     }
 
@@ -198,6 +298,11 @@ namespace printf_vector {
 
             printf_flags_t flags = 0;
 
+            // evaluate flags field: - + space # 0
+            while (*format == '-' || *format == '+' || *format == ' ' || *format == '#' || *format == '0') {
+                ADVANCE_IN_FORMAT_STRING(format);
+            }
+
             bool has_width_input = false;
             long long width_input = 0;
 
@@ -228,29 +333,34 @@ namespace printf_vector {
             }
 
             // evaluate length field
+            length_mod len = LEN_DEFAULT;
             switch (*format) {
                 case 'I' : {
                     ADVANCE_IN_FORMAT_STRING(format);
                     // Greedily parse for size in bits: 8, 16, 32 or 64
                     switch (*format) {
                         case '8':
+                            len = LEN_I8;
                             ADVANCE_IN_FORMAT_STRING(format);
                             break;
                         case '1':
                             ADVANCE_IN_FORMAT_STRING(format);
                             if (*format == '6') {
+                                len = LEN_I16;
                                 format++;
                             }
                             break;
                         case '3':
                             ADVANCE_IN_FORMAT_STRING(format);
                             if (*format == '2') {
+                                len = LEN_I32;
                                 ADVANCE_IN_FORMAT_STRING(format);
                             }
                             break;
                         case '6':
                             ADVANCE_IN_FORMAT_STRING(format);
                             if (*format == '4') {
+                                len = LEN_I64;
                                 ADVANCE_IN_FORMAT_STRING(format);
                             }
                             break;
@@ -262,22 +372,31 @@ namespace printf_vector {
                 case 'l' :
                     ADVANCE_IN_FORMAT_STRING(format);
                     if (*format == 'l') {
+                        len = LEN_LL;
                         ADVANCE_IN_FORMAT_STRING(format);
+                    } else {
+                        len = LEN_L;
                     }
                     break;
                 case 'h' :
                     ADVANCE_IN_FORMAT_STRING(format);
                     if (*format == 'h') {
+                        len = LEN_HH;
                         ADVANCE_IN_FORMAT_STRING(format);
+                    } else {
+                        len = LEN_H;
                     }
                     break;
                 case 't' :
+                    len = LEN_T;
                     ADVANCE_IN_FORMAT_STRING(format);
                     break;
                 case 'j' :
+                    len = LEN_J;
                     ADVANCE_IN_FORMAT_STRING(format);
                     break;
                 case 'z' :
+                    len = LEN_Z;
                     ADVANCE_IN_FORMAT_STRING(format);
                     break;
                 default:
@@ -299,25 +418,20 @@ namespace printf_vector {
 
                     format++;
 
+                    // Read the argument first so a missing value is not formatted as 0.
+                    const long long value = args->get_int(err);
+                    CHECK_ERR_IN_FORMAT_STRING(err);
+
+                    std::memcpy(tmp_format_buffer.data(), tmp_format_start,
+                                static_cast<size_t>(format - tmp_format_start));
+                    tmp_format_buffer[static_cast<size_t>(format - tmp_format_start)] = '\0';
+
                     if (flags & FLAGS_SIGNED) {
-                        // A signed specifier: d, i or possibly I + bit size if enabled
-                        std::memcpy(tmp_format_buffer.data(), tmp_format_start,
-                                    static_cast<size_t>(format - tmp_format_start));
-                        tmp_format_buffer[static_cast<size_t>(format - tmp_format_start)] = '\0';
-
-                        format_string(output, tmp_format_buffer.data(), has_width_input, has_precision_input,
-                                      width_input, precision_input, args->get_int(err));
-                        CHECK_ERR_IN_FORMAT_STRING(err);
+                        format_signed_arg(output, tmp_format_buffer.data(), has_width_input, has_precision_input,
+                                          width_input, precision_input, value, len);
                     } else {
-                        // An unsigned specifier: u, x, X, o, b
-                        std::memcpy(tmp_format_buffer.data(), tmp_format_start,
-                                    static_cast<size_t>(format - tmp_format_start));
-                        tmp_format_buffer[static_cast<size_t>(format - tmp_format_start)] = '\0';
-
-                        format_string(output, tmp_format_buffer.data(), has_width_input, has_precision_input,
-                                      width_input, precision_input,
-                                      (unsigned long long) args->get_int(err));
-                        CHECK_ERR_IN_FORMAT_STRING(err);
+                        format_unsigned_arg(output, tmp_format_buffer.data(), has_width_input, has_precision_input,
+                                            width_input, precision_input, value, len);
                     }
                     break;
                 }
@@ -326,25 +440,30 @@ namespace printf_vector {
                 case 'e':
                 case 'E':
                 case 'g':
-                case 'G':
+                case 'G': {
+                    const double value = args->get_double(err);
+                    CHECK_ERR_IN_FORMAT_STRING(err);
+
                     std::memcpy(tmp_format_buffer.data(), tmp_format_start,
                                 static_cast<size_t>(format - tmp_format_start + 1));
                     tmp_format_buffer[static_cast<size_t>(format - tmp_format_start + 1)] = '\0';
 
                     format_string(output, tmp_format_buffer.data(), has_width_input, has_precision_input,
-                                  width_input, precision_input, args->get_double(err));
-                    CHECK_ERR_IN_FORMAT_STRING(err);
+                                  width_input, precision_input, value);
 
                     format++;
                     break;
+                }
                 case 'c' : {
+                    const long long value = args->get_int(err);
+                    CHECK_ERR_IN_FORMAT_STRING(err);
+
                     std::memcpy(tmp_format_buffer.data(), tmp_format_start,
                                 static_cast<size_t>(format - tmp_format_start + 1));
                     tmp_format_buffer[static_cast<size_t>(format - tmp_format_start + 1)] = '\0';
 
                     format_string(output, tmp_format_buffer.data(), has_width_input, has_precision_input,
-                                  width_input, precision_input, args->get_int(err));
-                    CHECK_ERR_IN_FORMAT_STRING(err);
+                                  width_input, precision_input, clamp_to_int(value));
 
                     format++;
                     break;
@@ -399,22 +518,6 @@ namespace printf_vector {
         return 0;
     }
 
-// internal vsnprintf - used for implementing _all library functions
-    static inline int
-    vsnprintf_impl(output_interface *output, const char *format, input_interface *args, bool add_terminator) {
-        format_string_loop(output, format, args);
-
-        int len = (int) output->get_length();
-
-        if (add_terminator) {
-            // termination
-            output->write_string("\0", 1);
-        }
-
-        // return written chars without terminating \0
-        return len;
-    }
-
     class stdout_output : public output_interface {
     public:
         virtual void write_string(const char *s, size_t n) override {
@@ -430,37 +533,59 @@ namespace printf_vector {
 
     static inline int printfv(const char *fmt, input_interface *args) {
         stdout_output output;
-        return vsnprintf_impl(&output, fmt, args, false);
+        const int err = format_string_loop(&output, fmt, args);
+        if (err) {
+            return err;
+        }
+        return (int) output.get_length();
     }
 
+    // Writes at most n-1 characters when n > 0, always NUL-terminates, and
+    // reports the untruncated length via get_length() (libc snprintf contract).
     class buffer_output : public output_interface {
     public:
         buffer_output(char *buffer, size_t size) : _buffer(buffer), _size(size) {}
 
         virtual void write_string(const char *s, size_t n) override {
-            if (_length >= _size) {
+            _total += n;
+            if (_size == 0 || _buffer == 0) {
                 return;
             }
-
-            if (_length + n > _size) {
-                n = _size - _length;
+            const size_t cap = _size - 1;
+            if (_written >= cap) {
+                return;
             }
-
-            std::memcpy(_buffer + _length, s, n);
-            _length += n;
+            if (n > cap - _written) {
+                n = cap - _written;
+            }
+            std::memcpy(_buffer + _written, s, n);
+            _written += n;
         }
 
-        virtual size_t get_length() override { return _length; }
+        virtual size_t get_length() override { return _total; }
+
+        void write_terminator() {
+            if (_size == 0 || _buffer == 0) {
+                return;
+            }
+            _buffer[_written] = '\0';
+        }
 
     private:
         char *_buffer;
         size_t _size;
-        size_t _length = 0;
+        size_t _written = 0;
+        size_t _total = 0;
     };
 
     static inline int snprintfv(char *s, size_t n, const char *format, input_interface *args) {
         buffer_output output(s, n);
-        return vsnprintf_impl(&output, format, args, true);
+        const int err = format_string_loop(&output, format, args);
+        output.write_terminator();
+        if (err) {
+            return err;
+        }
+        return (int) output.get_length();
     }
 
     class string_output : public output_interface {
@@ -480,7 +605,7 @@ namespace printf_vector {
     static inline std::string format(const char *format, input_interface *args) {
         std::string str;
         string_output output(str);
-        vsnprintf_impl(&output, format, args, false);
+        format_string_loop(&output, format, args);
         return str;
     }
 
