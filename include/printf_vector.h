@@ -309,6 +309,9 @@ namespace printf_vector {
             // evaluate width field
             if (is_digit_(*format)) {
                 atou_(&format);
+                if (!*format) {
+                    return -1;
+                }
             } else if (*format == '*') {
                 has_width_input = true;
                 width_input = args->get_int(err);
@@ -324,6 +327,9 @@ namespace printf_vector {
                 ADVANCE_IN_FORMAT_STRING(format);
                 if (is_digit_(*format)) {
                     atou_(&format);
+                    if (!*format) {
+                        return -1;
+                    }
                 } else if (*format == '*') {
                     has_precision_input = true;
                     precision_input = args->get_int(err);
@@ -347,7 +353,7 @@ namespace printf_vector {
                             ADVANCE_IN_FORMAT_STRING(format);
                             if (*format == '6') {
                                 len = LEN_I16;
-                                format++;
+                                ADVANCE_IN_FORMAT_STRING(format);
                             }
                             break;
                         case '3':

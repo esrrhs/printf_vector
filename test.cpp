@@ -423,9 +423,20 @@ void test_percent_and_trailing() {
     CHECK_STR_EQ(printf_vector::format("%% %d %%", &in), "% 7 %");
 
     printf_vector::vector_input empty;
-    // A dangling '%' has no specifier; only the preceding literal should be kept.
+    // A dangling '%' or truncated specifier must stop at NUL without reading past it.
     CHECK_STR_EQ(printf_vector::format("hello%", &empty), "hello");
     CHECK_STR_EQ(printf_vector::format("%", &empty), "");
+    CHECK_STR_EQ(printf_vector::format("hello%5", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%.3", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%I16", &empty), "hello");
+
+    char buf[16];
+    CHECK_INT_EQ(printf_vector::snprintfv(buf, sizeof(buf), "hello%5", &empty), -1);
+    CHECK_STR_EQ(std::string(buf), "hello");
+    CHECK_INT_EQ(printf_vector::snprintfv(buf, sizeof(buf), "hello%.3", &empty), -1);
+    CHECK_STR_EQ(std::string(buf), "hello");
+    CHECK_INT_EQ(printf_vector::snprintfv(buf, sizeof(buf), "hello%I16", &empty), -1);
+    CHECK_STR_EQ(std::string(buf), "hello");
 }
 
 // --- Insufficient arguments ------------------------------------------------
