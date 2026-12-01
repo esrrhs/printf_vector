@@ -73,6 +73,25 @@ printf_vector::snprintfv(buffer, sizeof(buffer), fmt, &input);
 auto str = printf_vector::format(fmt, &input);
 ```
 
+
+## Format syntax
+
+Each complete conversion is forwarded to `std::snprintf`. Supported syntax:
+
+* Conversions: `d`, `i`, `u`, `x`, `X`, `o`, `b`, `f`, `F`, `e`, `E`, `g`, `G`, `c`, `s`, `p`, `%`
+* Flags: `-`, `+`, space, `#`, `0`
+* Width: a decimal integer or `*`
+* Precision: `.` followed by a decimal integer or `*`
+* Length modifiers: `hh`, `h`, `l`, `ll`, `j`, `z`, `t`, and MSVC-style `I8`, `I16`, `I32`, `I64`
+
+`*` width/precision values and the conversion argument are taken from the input pack in order. `b` and the `I*` modifiers are forwarded to the C library as written: `b` is binary output where the C library supports it, and `I32`/`I64` are intended for MSVC.
+
+## Contracts
+
+If the format string is truncated mid-specifier (a trailing `%`, or an incomplete width, precision, or length modifier such as `%5`, `%.3`, or `%I16`), or an argument is missing, the library keeps the literal text already written, does not invent a value, and stops. `format()` returns that prefix; `printfv` and `snprintfv` return `-1`.
+
+`snprintfv` follows the libc `snprintf` contract: when `n > 0` it writes at most `n-1` characters and always NUL-terminates; when `n == 0` (including a null buffer) it writes nothing; on success the return value is the untruncated length, excluding the terminating NUL.
+
 ## Release
 
 GitHub Release watches `PRINTF_VECTOR_VERSION` in `include/printf_vector.h`. Bump that string on `master` to publish a tagged release with the header package.

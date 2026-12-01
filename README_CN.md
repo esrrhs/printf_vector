@@ -73,6 +73,25 @@ printf_vector::snprintfv(buffer, sizeof(buffer), fmt, &input);
 auto str = printf_vector::format(fmt, &input);
 ```
 
+
+## 格式语法
+
+每个完整的转换说明符都会交给 `std::snprintf` 处理。当前支持：
+
+* 转换符：`d`、`i`、`u`、`x`、`X`、`o`、`b`、`f`、`F`、`e`、`E`、`g`、`G`、`c`、`s`、`p`、`%`
+* 标志：`-`、`+`、空格、`#`、`0`
+* 宽度：十进制整数或 `*`
+* 精度：`.` 后跟十进制整数或 `*`
+* 长度修饰符：`hh`、`h`、`l`、`ll`、`j`、`z`、`t`，以及 MSVC 风格的 `I8`、`I16`、`I32`、`I64`
+
+`*` 宽度/精度和转换参数按顺序从输入包中取出。`b` 与 `I*` 会按原样转发给 C 库：`b` 仅在 C 库支持时输出二进制，`I32`/`I64` 主要面向 MSVC。
+
+## 约定
+
+若格式字符串在说明符中途结束（末尾的 `%`，或不完整的宽度、精度、长度修饰符，例如 `%5`、`%.3`、`%I16`），或参数不足，库会保留已经写出的字面量前缀，不会虚构参数（例如写成 0），并在该处停止。`format()` 返回这段前缀；`printfv` 和 `snprintfv` 返回 `-1`。
+
+`snprintfv` 遵循 libc `snprintf` 约定：当 `n > 0` 时最多写入 `n-1` 个字符，并始终补上 NUL 终止符；当 `n == 0`（包括缓冲区为空指针）时不写入任何内容；成功时返回值是未被截断的长度（不含结尾 NUL）。
+
 ## 发布说明
 
 GitHub Release 会监视 `include/printf_vector.h` 中的 `PRINTF_VECTOR_VERSION`。在 `master` 上修改该版本号即可自动打 tag 并发布头文件包。

@@ -8,7 +8,7 @@
 #include <vector>
 
 // Version is manually set in code and bumped when a release is intended.
-#define PRINTF_VECTOR_VERSION "1.0.0"
+#define PRINTF_VECTOR_VERSION "1.1.0"
 
 namespace printf_vector {
 

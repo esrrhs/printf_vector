@@ -7,6 +7,8 @@
 // Disable with -DPRINTF_VECTOR_BUILD_TESTS=OFF.
 
 #include <climits>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -144,6 +146,18 @@ std::string libc_printf(const char *fmt, const char *v) {
 }
 
 std::string libc_printf(const char *fmt, const void *v) {
+    const int sz = std::snprintf(nullptr, 0, fmt, v);
+    if (sz < 0) {
+        return std::string();
+    }
+    std::string out(static_cast<std::size_t>(sz), '\0');
+    std::snprintf(&out[0], out.size() + 1, fmt, v);
+    return out;
+}
+
+
+template <typename T>
+std::string libc_snprintf(const char *fmt, T v) {
     const int sz = std::snprintf(nullptr, 0, fmt, v);
     if (sz < 0) {
         return std::string();
@@ -429,6 +443,16 @@ void test_percent_and_trailing() {
     CHECK_STR_EQ(printf_vector::format("hello%5", &empty), "hello");
     CHECK_STR_EQ(printf_vector::format("hello%.3", &empty), "hello");
     CHECK_STR_EQ(printf_vector::format("hello%I16", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%hh", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%h", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%l", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%ll", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%j", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%z", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%t", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%I8", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%I32", &empty), "hello");
+    CHECK_STR_EQ(printf_vector::format("hello%I64", &empty), "hello");
 
     char buf[16];
     CHECK_INT_EQ(printf_vector::snprintfv(buf, sizeof(buf), "hello%5", &empty), -1);
@@ -437,6 +461,144 @@ void test_percent_and_trailing() {
     CHECK_STR_EQ(std::string(buf), "hello");
     CHECK_INT_EQ(printf_vector::snprintfv(buf, sizeof(buf), "hello%I16", &empty), -1);
     CHECK_STR_EQ(std::string(buf), "hello");
+    CHECK_INT_EQ(printf_vector::snprintfv(buf, sizeof(buf), "hello%ll", &empty), -1);
+    CHECK_STR_EQ(std::string(buf), "hello");
+    CHECK_INT_EQ(printf_vector::snprintfv(buf, sizeof(buf), "hello%I64", &empty), -1);
+    CHECK_STR_EQ(std::string(buf), "hello");
+}
+
+
+// --- Length modifiers ------------------------------------------------------
+// The parser already accepts hh, h, l, ll, j, z, t, and MSVC-style
+// I8/I16/I32/I64. Each complete specifier is forwarded to std::snprintf
+// with a value whose type matches that specifier (after the library's
+// usual narrowing). Compare against libc using the same types.
+
+void test_length_modifiers() {
+    // hh / h: forwarded as int (default variadic promotion).
+    CHECK_STR_EQ(format_int("%hhd", 42), libc_snprintf("%hhd", 42));
+    CHECK_STR_EQ(format_int("%hhd", -42), libc_snprintf("%hhd", -42));
+    CHECK_STR_EQ(format_int("%hhd", 127), libc_snprintf("%hhd", 127));
+    CHECK_STR_EQ(format_int("%hhd", -128), libc_snprintf("%hhd", -128));
+    CHECK_STR_EQ(format_int("%hhi", 42), libc_snprintf("%hhi", 42));
+    CHECK_STR_EQ(format_int("%hhu", 255), libc_snprintf("%hhu", 255));
+    CHECK_STR_EQ(format_int("%hhx", 255), libc_snprintf("%hhx", 255));
+    CHECK_STR_EQ(format_int("%hhX", 255), libc_snprintf("%hhX", 255));
+    CHECK_STR_EQ(format_int("%hho", 8), libc_snprintf("%hho", 8));
+
+    CHECK_STR_EQ(format_int("%hd", 42), libc_snprintf("%hd", 42));
+    CHECK_STR_EQ(format_int("%hd", -42), libc_snprintf("%hd", -42));
+    CHECK_STR_EQ(format_int("%hd", 32767), libc_snprintf("%hd", 32767));
+    CHECK_STR_EQ(format_int("%hd", -32768), libc_snprintf("%hd", -32768));
+    CHECK_STR_EQ(format_int("%hi", 42), libc_snprintf("%hi", 42));
+    CHECK_STR_EQ(format_int("%hu", 65535), libc_snprintf("%hu", 65535));
+    CHECK_STR_EQ(format_int("%hx", 4095), libc_snprintf("%hx", 4095));
+    CHECK_STR_EQ(format_int("%hX", 4095), libc_snprintf("%hX", 4095));
+
+    // l: forwarded as long / unsigned long, with values clamped to long.
+    CHECK_STR_EQ(format_ll("%ld", 42LL), libc_snprintf("%ld", 42L));
+    CHECK_STR_EQ(format_ll("%ld", -42LL), libc_snprintf("%ld", -42L));
+    CHECK_STR_EQ(format_ll("%li", 42LL), libc_snprintf("%li", 42L));
+    CHECK_STR_EQ(format_ll("%lu", 42LL), libc_snprintf("%lu", 42UL));
+    CHECK_STR_EQ(format_ll("%lx", 0xffLL), libc_snprintf("%lx", 0xffUL));
+    CHECK_STR_EQ(format_ll("%lX", 0xffLL), libc_snprintf("%lX", 0xffUL));
+    CHECK_STR_EQ(format_ll("%lo", 8LL), libc_snprintf("%lo", 8UL));
+    {
+        printf_vector::vector_input in;
+        in.add(static_cast<long long>(LONG_MAX));
+        CHECK_STR_EQ(printf_vector::format("%ld", &in), libc_snprintf("%ld", LONG_MAX));
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(static_cast<long long>(LONG_MIN));
+        CHECK_STR_EQ(printf_vector::format("%ld", &in), libc_snprintf("%ld", LONG_MIN));
+    }
+    if (LONG_MAX < LLONG_MAX) {
+        printf_vector::vector_input in;
+        in.add(LLONG_MAX);
+        CHECK_STR_EQ(printf_vector::format("%ld", &in), libc_snprintf("%ld", LONG_MAX));
+    }
+
+    // ll siblings (base %lld / %llu / %llx coverage is in
+    // test_single_long_long_formats).
+    CHECK_STR_EQ(format_ll("%lli", 42LL), libc_snprintf("%lli", 42LL));
+    CHECK_STR_EQ(format_ll("%llo", 8LL), libc_snprintf("%llo", 8ULL));
+
+    // j: forwarded as long long / unsigned long long; compare with intmax_t.
+    CHECK_STR_EQ(format_ll("%jd", 42LL), libc_snprintf("%jd", static_cast<std::intmax_t>(42)));
+    CHECK_STR_EQ(format_ll("%jd", -42LL), libc_snprintf("%jd", static_cast<std::intmax_t>(-42)));
+    CHECK_STR_EQ(format_ll("%ji", 42LL), libc_snprintf("%ji", static_cast<std::intmax_t>(42)));
+    CHECK_STR_EQ(format_ll("%ju", 42LL), libc_snprintf("%ju", static_cast<std::uintmax_t>(42)));
+    CHECK_STR_EQ(format_ll("%jx", 0xffLL), libc_snprintf("%jx", static_cast<std::uintmax_t>(0xff)));
+    {
+        printf_vector::vector_input in;
+        in.add(LLONG_MAX);
+        CHECK_STR_EQ(printf_vector::format("%jd", &in),
+                     libc_snprintf("%jd", static_cast<std::intmax_t>(LLONG_MAX)));
+    }
+
+    // z: the library forwards size_t for both %zu and %zd.
+    CHECK_STR_EQ(format_ll("%zu", 42LL), libc_snprintf("%zu", static_cast<std::size_t>(42)));
+    CHECK_STR_EQ(format_ll("%zx", 0xffLL), libc_snprintf("%zx", static_cast<std::size_t>(0xff)));
+    CHECK_STR_EQ(format_ll("%zX", 0xffLL), libc_snprintf("%zX", static_cast<std::size_t>(0xff)));
+    CHECK_STR_EQ(format_ll("%zo", 8LL), libc_snprintf("%zo", static_cast<std::size_t>(8)));
+    CHECK_STR_EQ(format_ll("%zd", 42LL), libc_snprintf("%zd", static_cast<std::size_t>(42)));
+    {
+        const std::size_t v = static_cast<std::size_t>(-1);
+        printf_vector::vector_input in;
+        in.add(static_cast<long long>(v));
+        CHECK_STR_EQ(printf_vector::format("%zu", &in), libc_snprintf("%zu", v));
+    }
+
+    // t: signed uses ptrdiff_t; unsigned uses size_t.
+    CHECK_STR_EQ(format_ll("%td", 42LL), libc_snprintf("%td", static_cast<std::ptrdiff_t>(42)));
+    CHECK_STR_EQ(format_ll("%td", -42LL), libc_snprintf("%td", static_cast<std::ptrdiff_t>(-42)));
+    CHECK_STR_EQ(format_ll("%ti", 42LL), libc_snprintf("%ti", static_cast<std::ptrdiff_t>(42)));
+    CHECK_STR_EQ(format_ll("%tx", 0xffLL), libc_snprintf("%tx", static_cast<std::size_t>(0xff)));
+    CHECK_STR_EQ(format_ll("%tu", 42LL), libc_snprintf("%tu", static_cast<std::size_t>(42)));
+
+    // Width and precision still apply with a length modifier.
+    CHECK_STR_EQ(format_ll("%5ld", 42LL), libc_snprintf("%5ld", 42L));
+    CHECK_STR_EQ(format_ll("%.5lld", 42LL), libc_snprintf("%.5lld", 42LL));
+    CHECK_STR_EQ(format_ll("%8.5zu", 42LL), libc_snprintf("%8.5zu", static_cast<std::size_t>(42)));
+
+    // Missing argument: keep the literal prefix, do not invent a value.
+    {
+        printf_vector::vector_input empty;
+        CHECK_STR_EQ(printf_vector::format("n=%hhd end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%hd end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%ld end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%lld end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%jd end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%zu end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%td end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%I8d end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%I16d end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%I32d end", &empty), "n=");
+        CHECK_STR_EQ(printf_vector::format("n=%I64d end", &empty), "n=");
+    }
+
+#if defined(_WIN32)
+    // I32 / I64 are real length modifiers on Windows (MSVC / the UCRT).
+    CHECK_STR_EQ(format_int("%I32d", 42), "42");
+    CHECK_STR_EQ(format_int("%I32d", -42), "-42");
+    CHECK_STR_EQ(format_int("%I32i", 42), "42");
+    CHECK_STR_EQ(format_int("%I32u", 42), "42");
+    CHECK_STR_EQ(format_int("%I32x", 255), "ff");
+    CHECK_STR_EQ(format_int("%I32d", INT_MAX), libc_snprintf("%I32d", INT_MAX));
+    CHECK_STR_EQ(format_ll("%I64d", 1234567890123LL), "1234567890123");
+    CHECK_STR_EQ(format_ll("%I64d", -1234567890123LL), "-1234567890123");
+    CHECK_STR_EQ(format_ll("%I64i", 42LL), "42");
+    CHECK_STR_EQ(format_ll("%I64u", 42LL), "42");
+    CHECK_STR_EQ(format_ll("%I64x", 0xffLL), "ff");
+    CHECK_STR_EQ(format_ll("%I64X", 0xffLL), "FF");
+    CHECK_STR_EQ(format_ll("%I64d", LLONG_MAX), libc_snprintf("%I64d", LLONG_MAX));
+    CHECK_STR_EQ(format_ll("%I64d", LLONG_MIN), libc_snprintf("%I64d", LLONG_MIN));
+
+    // I8 / I16 are parsed and forwarded to the C library as written.
+    CHECK_STR_EQ(format_int("%I8d", 42), libc_snprintf("%I8d", 42));
+    CHECK_STR_EQ(format_int("%I16d", 42), libc_snprintf("%I16d", 42));
+#endif
 }
 
 // --- Insufficient arguments ------------------------------------------------
@@ -564,6 +726,7 @@ int main() {
     test_extra_args_ignored();
     test_readme_example();
     test_percent_and_trailing();
+    test_length_modifiers();
     test_insufficient_args();
     test_null_string_input();
     test_snprintfv_fits();
