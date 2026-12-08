@@ -32,3 +32,20 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C ${{ env.BUILD_TYPE }} --output-on-failure
+
+  sanitize:
+    name: Linux sanitizers
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Configure CMake with sanitizers
+        run: cmake -S . -B build-san -DCMAKE_BUILD_TYPE=Debug -DPRINTF_VECTOR_SANITIZERS=ON
+
+      - name: Build
+        run: cmake --build build-san --parallel
+
+      - name: Test
+        run: ctest --test-dir build-san --output-on-failure

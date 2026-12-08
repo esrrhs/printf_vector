@@ -33,23 +33,61 @@ namespace printf_vector {
     public:
         friend class vector_input;
 
-        input_var(int i) : ll_(i) {}
+        enum value_type {
+            TYPE_INT = 0,
+            TYPE_DOUBLE,
+            TYPE_STRING,
+            TYPE_POINTER
+        };
 
-        input_var(long long ll) : ll_(ll) {}
+        input_var(int i) : type_(TYPE_INT), ll_(i) {}
 
-        input_var(double d) : d_(d) {}
+        input_var(long long ll) : type_(TYPE_INT), ll_(ll) {}
 
-        input_var(const char *s, size_t len) {
-            s_.assign(s, len);
+        // Stores the unsigned bit pattern in ll_ so unsigned conversions keep
+        // values above LLONG_MAX (two's-complement cast round-trip).
+        static input_var from_unsigned(unsigned long long u) {
+            input_var v;
+            v.type_ = TYPE_INT;
+            v.ll_ = static_cast<long long>(u);
+            return v;
         }
 
-        input_var(void *p) : p_(p) {}
+        input_var(double d) : type_(TYPE_DOUBLE), d_(d) {}
+
+        input_var(const char *s, size_t len) : type_(TYPE_STRING) {
+            if (s == 0) {
+                null_string_ = true;
+            } else {
+                s_.assign(s, len);
+            }
+        }
+
+        static input_var from_c_str(const char *s) {
+            if (s == 0) {
+                input_var v;
+                v.type_ = TYPE_STRING;
+                v.null_string_ = true;
+                return v;
+            }
+            return input_var(s, std::strlen(s));
+        }
+
+        static input_var from_string(const std::string &s) {
+            return input_var(s.data(), s.size());
+        }
+
+        input_var(void *p) : type_(TYPE_POINTER), p_(p) {}
 
     private:
+        input_var() {}
+
+        value_type type_ = TYPE_INT;
         long long ll_ = 0;
         double d_ = 0;
         std::string s_;
-        void *p_ = nullptr;
+        bool null_string_ = false;
+        void *p_ = 0;
     };
 
     class vector_input : public input_interface {
@@ -65,12 +103,33 @@ namespace printf_vector {
             args_.push_back(input_var(ll));
         }
 
+        void add(unsigned int u) {
+            args_.push_back(input_var::from_unsigned(static_cast<unsigned long long>(u)));
+        }
+
+        void add(unsigned long u) {
+            args_.push_back(input_var::from_unsigned(static_cast<unsigned long long>(u)));
+        }
+
+        void add(unsigned long long u) {
+            args_.push_back(input_var::from_unsigned(u));
+        }
+
         void add(double d) {
             args_.push_back(input_var(d));
         }
 
         void add(const char *s, size_t len) {
             args_.push_back(input_var(s, len));
+        }
+
+        // Null pointer stores a null string (for %s -> "(null)"); non-null uses strlen.
+        void add(const char *s) {
+            args_.push_back(input_var::from_c_str(s));
+        }
+
+        void add(const std::string &s) {
+            args_.push_back(input_var::from_string(s));
         }
 
         void add(void *p) {
@@ -86,11 +145,19 @@ namespace printf_vector {
                 err = -1;
                 return 0;
             }
+            if (args_[index_].type_ != input_var::TYPE_INT) {
+                err = -1;
+                return 0;
+            }
             return args_[index_++].ll_;
         }
 
         virtual double get_double(int &err) override {
             if (index_ >= args_.size()) {
+                err = -1;
+                return 0;
+            }
+            if (args_[index_].type_ != input_var::TYPE_DOUBLE) {
                 err = -1;
                 return 0;
             }
@@ -102,11 +169,23 @@ namespace printf_vector {
                 err = -1;
                 return "";
             }
-            return args_[index_++].s_.c_str();
+            if (args_[index_].type_ != input_var::TYPE_STRING) {
+                err = -1;
+                return "";
+            }
+            const input_var &v = args_[index_++];
+            if (v.null_string_) {
+                return 0;
+            }
+            return v.s_.c_str();
         }
 
         virtual void *get_pointer(int &err) override {
             if (index_ >= args_.size()) {
+                err = -1;
+                return 0;
+            }
+            if (args_[index_].type_ != input_var::TYPE_POINTER) {
                 err = -1;
                 return 0;
             }
@@ -169,6 +248,20 @@ namespace printf_vector {
             return LONG_MIN;
         }
         return static_cast<long>(v);
+    }
+
+    // internal test if char is a digit (0-9)
+    static inline bool is_digit_(char ch) {
+        return (ch >= '0') && (ch <= '9');
+    }
+
+    // internal ASCII string to unsigned conversion
+    static unsigned int atou_(const char **str) {
+        unsigned int i = 0U;
+        while (is_digit_(**str)) {
+            i = i * 10U + (unsigned int) (*((*str)++) - '0');
+        }
+        return i;
     }
 
     template<typename T>
@@ -261,22 +354,47 @@ namespace printf_vector {
         }
     }
 
-// internal test if char is a digit (0-9)
-// @return true if char is a digit
-    static inline bool is_digit_(char ch) {
-        return (ch >= '0') && (ch <= '9');
-    }
-
-// internal ASCII string to printf_size_t conversion
-    static unsigned int atou_(const char **str) {
-        unsigned int i = 0U;
-        while (is_digit_(**str)) {
-            i = i * 10U + (unsigned int) (*((*str)++) - '0');
+    // Format a fixed token (e.g. "(null)" / "(nil)") with the original specifier's
+    // flags, width, and precision, as if it were a %s conversion. Length modifiers
+    // are dropped so %lp / %ls side effects cannot appear.
+    static inline void
+    format_token_as_string(output_interface *output, const char *spec_start, const char *conv,
+                           bool has_width_input, bool has_precision_input,
+                           long long width_input, long long precision_input, const char *token) {
+        std::vector<char> fmt;
+        fmt.reserve(static_cast<size_t>(conv - spec_start) + 2U);
+        fmt.push_back('%');
+        const char *p = spec_start + 1;
+        while (p < conv && (*p == '-' || *p == '+' || *p == ' ' || *p == '#' || *p == '0')) {
+            fmt.push_back(*p++);
         }
-        return i;
+        if (p < conv && is_digit_(*p)) {
+            while (p < conv && is_digit_(*p)) {
+                fmt.push_back(*p++);
+            }
+        } else if (p < conv && *p == '*') {
+            fmt.push_back(*p++);
+        }
+        if (p < conv && *p == '.') {
+            fmt.push_back(*p++);
+            if (p < conv && is_digit_(*p)) {
+                while (p < conv && is_digit_(*p)) {
+                    fmt.push_back(*p++);
+                }
+            } else if (p < conv && *p == '*') {
+                fmt.push_back(*p++);
+            }
+        }
+        // Skip any length modifiers; force %s.
+        fmt.push_back('s');
+        fmt.push_back('\0');
+        format_string(output, fmt.data(), has_width_input, has_precision_input, width_input, precision_input, token);
     }
 
     static inline int format_string_loop(output_interface *output, const char *format, input_interface *args) {
+        if (format == 0 || args == 0) {
+            return -1;
+        }
 
         int err = 0;
 
@@ -285,9 +403,12 @@ namespace printf_vector {
 
         while (*format) {
             if (*format != '%') {
-                // A regular content character
-                output->write_string(format, 1);
-                format++;
+                // Write a maximal literal run in one call.
+                const char *literal_start = format;
+                do {
+                    format++;
+                } while (*format && *format != '%');
+                output->write_string(literal_start, static_cast<size_t>(format - literal_start));
                 continue;
             }
 
@@ -424,7 +545,7 @@ namespace printf_vector {
 
                     format++;
 
-                    // Read the argument first so a missing value is not formatted as 0.
+                    // Read the argument first so a missing/mismatched value is not formatted as 0.
                     const long long value = args->get_int(err);
                     CHECK_ERR_IN_FORMAT_STRING(err);
 
@@ -478,8 +599,9 @@ namespace printf_vector {
                 case 's' : {
                     const char *p = args->get_string(err);
                     CHECK_ERR_IN_FORMAT_STRING(err);
-                    if (p == NULL) {
-                        output->write_string("(null)", 6);
+                    if (p == 0) {
+                        format_token_as_string(output, tmp_format_start, format, has_width_input,
+                                               has_precision_input, width_input, precision_input, "(null)");
                     } else {
                         std::memcpy(tmp_format_buffer.data(), tmp_format_start,
                                     static_cast<size_t>(format - tmp_format_start + 1));
@@ -495,8 +617,11 @@ namespace printf_vector {
                 case 'p' : {
                     void *value = args->get_pointer(err);
                     CHECK_ERR_IN_FORMAT_STRING(err);
-                    if (value == NULL) {
-                        output->write_string("(nil)", 5);
+                    if (value == 0) {
+                        // Keep the glibc-style "(nil)" token; apply width/precision/flags
+                        // via %s so the unadorned result stays "(nil)" on every platform.
+                        format_token_as_string(output, tmp_format_start, format, has_width_input,
+                                               has_precision_input, width_input, precision_input, "(nil)");
                     } else {
                         std::memcpy(tmp_format_buffer.data(), tmp_format_start,
                                     static_cast<size_t>(format - tmp_format_start + 1));
@@ -515,7 +640,11 @@ namespace printf_vector {
                     break;
 
                 default :
-                    output->write_string(format, 1);
+                    // Unknown conversion (including positional forms like %1$d):
+                    // preserve the original specifier text and do not consume a
+                    // conversion argument.
+                    output->write_string(tmp_format_start,
+                                         static_cast<size_t>(format - tmp_format_start + 1));
                     format++;
                     break;
             }
@@ -538,6 +667,9 @@ namespace printf_vector {
     };
 
     static inline int printfv(const char *fmt, input_interface *args) {
+        if (fmt == 0 || args == 0) {
+            return -1;
+        }
         stdout_output output;
         const int err = format_string_loop(&output, fmt, args);
         if (err) {
@@ -586,6 +718,10 @@ namespace printf_vector {
 
     static inline int snprintfv(char *s, size_t n, const char *format, input_interface *args) {
         buffer_output output(s, n);
+        if (format == 0 || args == 0) {
+            output.write_terminator();
+            return -1;
+        }
         const int err = format_string_loop(&output, format, args);
         output.write_terminator();
         if (err) {
@@ -610,6 +746,9 @@ namespace printf_vector {
 
     static inline std::string format(const char *format, input_interface *args) {
         std::string str;
+        if (format == 0 || args == 0) {
+            return str;
+        }
         string_output output(str);
         format_string_loop(&output, format, args);
         return str;

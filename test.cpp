@@ -710,6 +710,197 @@ void test_snprintfv_insufficient_args() {
     CHECK(buf[4] == '\0');
 }
 
+
+// --- Type mismatch (vector_input records stored type) ----------------------
+// Wrong stored type follows the missing-argument contract: keep the literal
+// prefix, do not invent a value, and stop.
+
+void test_type_mismatch() {
+    {
+        printf_vector::vector_input in;
+        in.add("nope", 4);
+        CHECK_STR_EQ(printf_vector::format("%d", &in), "");
+        CHECK_STR_EQ(printf_vector::format("x=%d y", &in), "x=");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(42);
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "");
+        CHECK_STR_EQ(printf_vector::format("s=%s end", &in), "s=");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(3.14);
+        CHECK_STR_EQ(printf_vector::format("%d", &in), "");
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(static_cast<void *>(0));
+        CHECK_STR_EQ(printf_vector::format("%d", &in), "");
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "");
+    }
+    {
+        // '*' width requires an integer; a string is a mismatch.
+        printf_vector::vector_input in;
+        in.add("wide", 4);
+        in.add(7);
+        CHECK_STR_EQ(printf_vector::format("%*d", &in), "");
+        CHECK_STR_EQ(printf_vector::format("w=%*d", &in), "w=");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(1.5);
+        in.add(7);
+        CHECK_STR_EQ(printf_vector::format("%*d", &in), "");
+    }
+    {
+        char buf[16];
+        std::memset(buf, 'Z', sizeof(buf));
+        printf_vector::vector_input in;
+        in.add("x", 1);
+        const int rc = printf_vector::snprintfv(buf, sizeof(buf), "n=%d!", &in);
+        CHECK_INT_EQ(rc, -1);
+        CHECK_STR_EQ(std::string(buf), "n=");
+        CHECK(buf[2] == '\0');
+    }
+}
+
+// --- Null format / null args -----------------------------------------------
+
+void test_null_format_or_args() {
+    printf_vector::vector_input in;
+    in.add(1);
+
+    CHECK_STR_EQ(printf_vector::format(static_cast<const char *>(0), &in), "");
+    CHECK_STR_EQ(printf_vector::format("%d", static_cast<printf_vector::input_interface *>(0)), "");
+    CHECK_STR_EQ(printf_vector::format(static_cast<const char *>(0),
+                                       static_cast<printf_vector::input_interface *>(0)),
+                 "");
+
+    CHECK_INT_EQ(printf_vector::printfv(static_cast<const char *>(0), &in), -1);
+    CHECK_INT_EQ(printf_vector::printfv("%d", static_cast<printf_vector::input_interface *>(0)), -1);
+
+    char buf[8];
+    std::memset(buf, 'Z', sizeof(buf));
+    const int rc1 = printf_vector::snprintfv(buf, sizeof(buf), static_cast<const char *>(0), &in);
+    CHECK_INT_EQ(rc1, -1);
+    CHECK(buf[0] == '\0');
+    CHECK(buf[1] == 'Z');
+
+    std::memset(buf, 'Z', sizeof(buf));
+    const int rc2 = printf_vector::snprintfv(buf, sizeof(buf), "%d",
+                                             static_cast<printf_vector::input_interface *>(0));
+    CHECK_INT_EQ(rc2, -1);
+    CHECK(buf[0] == '\0');
+}
+
+// --- Unknown / positional conversions preserve specifier text --------------
+
+void test_unknown_and_positional_specifiers() {
+    printf_vector::vector_input empty;
+    CHECK_STR_EQ(printf_vector::format("%q", &empty), "%q");
+    CHECK_STR_EQ(printf_vector::format("%a", &empty), "%a");
+    CHECK_STR_EQ(printf_vector::format("%n", &empty), "%n");
+    CHECK_STR_EQ(printf_vector::format("%#08q", &empty), "%#08q");
+    CHECK_STR_EQ(printf_vector::format("pre=%q post", &empty), "pre=%q post");
+    CHECK_STR_EQ(printf_vector::format("%1$d", &empty), "%1$d");
+    CHECK_STR_EQ(printf_vector::format("%2$s", &empty), "%2$s");
+    CHECK_STR_EQ(printf_vector::format("%llq", &empty), "%llq");
+
+    // Unknown conversion must not consume a conversion argument.
+    printf_vector::vector_input in;
+    in.add(42);
+    CHECK_STR_EQ(printf_vector::format("%q%d", &in), "%q42");
+    in.reset_index();
+    CHECK_STR_EQ(printf_vector::format("%1$d%d", &in), "%1$d42");
+}
+
+// --- Null %s / %p honor width, precision, and flags ------------------------
+
+void test_null_string_and_pointer_padding() {
+    null_string_input null_str;
+    CHECK_STR_EQ(printf_vector::format("%s", &null_str), "(null)");
+    CHECK_STR_EQ(printf_vector::format("%10s", &null_str), "    (null)");
+    CHECK_STR_EQ(printf_vector::format("%-10s", &null_str), "(null)    ");
+    CHECK_STR_EQ(printf_vector::format("%.3s", &null_str), "(nu");
+    CHECK_STR_EQ(printf_vector::format("%8.3s", &null_str), "     (nu");
+
+    CHECK_STR_EQ(format_ptr("%p", static_cast<void *>(0)), "(nil)");
+    CHECK_STR_EQ(format_ptr("%10p", static_cast<void *>(0)), "     (nil)");
+    CHECK_STR_EQ(format_ptr("%-10p", static_cast<void *>(0)), "(nil)     ");
+    CHECK_STR_EQ(format_ptr("%.3p", static_cast<void *>(0)), "(ni");
+
+    {
+        printf_vector::vector_input in;
+        in.add(10);
+        in.add(static_cast<const char *>(0));
+        CHECK_STR_EQ(printf_vector::format("%*s", &in), "    (null)");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(10);
+        in.add(static_cast<void *>(0));
+        CHECK_STR_EQ(printf_vector::format("%*p", &in), "     (nil)");
+    }
+}
+
+// --- Expanded vector_input::add overloads ----------------------------------
+
+void test_add_overloads() {
+    {
+        printf_vector::vector_input in;
+        in.add(std::string("std"));
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "std");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add("c_str");
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "c_str");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(static_cast<const char *>(0));
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "(null)");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(static_cast<const char *>(0), 0);
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "(null)");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add("");
+        CHECK_STR_EQ(printf_vector::format("%s", &in), "");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(42u);
+        CHECK_STR_EQ(printf_vector::format("%u", &in), "42");
+        in.reset_index();
+        CHECK_STR_EQ(printf_vector::format("%d", &in), "42");
+    }
+    {
+        printf_vector::vector_input in;
+        in.add(static_cast<unsigned long>(99));
+        CHECK_STR_EQ(printf_vector::format("%lu", &in), libc_snprintf("%lu", 99UL));
+    }
+    {
+        const unsigned long long big = (1ULL << 63) | 1ULL; // > LLONG_MAX bit pattern
+        printf_vector::vector_input in;
+        in.add(big);
+        CHECK_STR_EQ(printf_vector::format("%llu", &in), libc_printf("%llu", big));
+        in.reset_index();
+        CHECK_STR_EQ(printf_vector::format("%llx", &in), libc_printf("%llx", big));
+    }
+    {
+        const std::size_t n = 123;
+        printf_vector::vector_input in;
+        in.add(n);
+        CHECK_STR_EQ(printf_vector::format("%zu", &in), libc_snprintf("%zu", n));
+    }
+}
+
 } // namespace
 
 int main() {
@@ -734,6 +925,11 @@ int main() {
     test_snprintfv_truncation_and_nul();
     test_snprintfv_n0();
     test_snprintfv_insufficient_args();
+    test_type_mismatch();
+    test_null_format_or_args();
+    test_unknown_and_positional_specifiers();
+    test_null_string_and_pointer_padding();
+    test_add_overloads();
 
     std::fprintf(g_failed ? stderr : stdout, "%d passed, %d failed\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;
